@@ -16,7 +16,7 @@
       mode: "demo",                 // "demo" | "live"
       bot: null,
       token: "",
-      apiBase: "",                  // "" = относительный /api (прокси/Netlify)
+      apiBase: "",
       channels: [
         { id: -1002709171672, name: "Всё о Marvel • DC • Доктор Кто", handle: "@mcu_news_rus",
           subs: 3, growth: 0, posts: 118, views: 4120, type: "channel" },
@@ -26,10 +26,10 @@
           subs: 142, growth: 12, posts: 233, views: 18900, type: "channel" },
       ],
       bots: [
-        { id: 8681641287, name: "HOTMAKER_BOT", handle: "@HOTMAKER_BOT",
-          status: "active", lastSeen: Date.now() - 1000 * 60 * 3, tokenSet: true },
-        { id: 7770000001, name: "NewsForwarder", handle: "@news_fwd_bot",
-          status: "idle", lastSeen: Date.now() - 1000 * 60 * 60 * 26, tokenSet: false },
+        { id: 8681641287, name: "HOTMAKER_BOT", handle: "@HOTMAKER_BOT", username: "HOTMAKER_BOT",
+          token: null, status: "active", lastSeen: Date.now() - 1000 * 60 * 3 },
+        { id: 7770000001, name: "NewsForwarder", handle: "@news_fwd_bot", username: "news_fwd_bot",
+          token: null, status: "idle", lastSeen: Date.now() - 1000 * 60 * 60 * 26 },
       ],
       posts: [
         { channel: "@mcu_news_rus", text: "🔥 Подтверждено: новый трейлер уже на подходе.", at: Date.now() - 1000 * 60 * 42, views: 312 },
@@ -43,6 +43,7 @@
       ],
       media: [],
       members: {},                // { groupId: [ {name, handle, role} ] }
+      subsHistory: {},            // channelId -> [{ ts, subs }]
     };
   }
 
@@ -72,11 +73,18 @@
     const h = Math.floor(m / 60); if (h < 24) return h + " ч назад";
     const d = Math.floor(h / 24); return d + " дн назад";
   }
+  function dayKey(ts) { const d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
   function toast(msg) {
     const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2800);
   }
   function apiUrl(p) { return (state.apiBase || "").replace(/\/$/, "") + p; }
+  function escapeHtml(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function updateBadge() {
+    const badge = $("#conn-status");
+    if (state.mode === "live") { badge.textContent = "Live"; badge.className = "badge badge-live"; }
+    else { badge.textContent = "Демо"; badge.className = "badge badge-demo"; }
+  }
 
   /* ---------- Telegram API через прокси ---------- */
   async function tgConnect(token) {
@@ -98,6 +106,50 @@
     } catch (e) { return { ok: false, error: e.message }; }
   }
 
+  /* ---------- Каталог ботов (несколько ботов) ---------- */
+  function upsertBot(info, token) {
+    let b = state.bots.find(x => x.username === info.username);
+    if (!b) {
+      b = { id: info.id, handle: "@" + info.username, username: info.username,
+            name: info.first_name || info.username, token: null, status: "active",
+            lastSeen: Date.now() };
+      state.bots.push(b);
+    }
+    b.token = token; b.status = "active"; b.lastSeen = Date.now();
+    b.name = info.first_name || b.name;
+    return b;
+  }
+
+  /* ---------- История подписчиков ---------- */
+  function seedSubsHistory() {
+    const today = Date.now();
+    state.channels.forEach(c => {
+      if (state.subsHistory[c.id] && state.subsHistory[c.id].length) return;
+      const arr = [];
+      let v = Math.max(0, c.subs - 7 * (1 + (Math.abs(c.id) % 3)));
+      for (let i = 13; i >= 0; i--) {
+        const ts = today - i * 86400000;
+        const step = Math.max(0, Math.round((c.subs - v) / (i + 1)));
+        v = Math.min(c.subs, v + step + ((Math.abs(c.id) + i) % 2));
+        arr.push({ ts, subs: v });
+      }
+      arr[arr.length - 1].subs = c.subs;
+      state.subsHistory[c.id] = arr;
+    });
+  }
+  function takeSnapshot() {
+    const today = dayKey(Date.now());
+    state.channels.forEach(c => {
+      if (!state.subsHistory[c.id]) state.subsHistory[c.id] = [];
+      const h = state.subsHistory[c.id];
+      if (!h.length || dayKey(h[h.length - 1].ts) !== today) {
+        h.push({ ts: Date.now(), subs: c.subs });
+        if (h.length > 60) h.shift();
+      }
+    });
+    save();
+  }
+
   /* ---------- Роутинг ---------- */
   function route() {
     const hash = location.hash.replace("#", "") || "dashboard";
@@ -114,6 +166,7 @@
     if (hash === "analytics") renderAnalytics();
     if (hash === "media") renderMedia();
     if (hash === "members") renderMembers();
+    if (hash === "console") renderConsole();
   }
 
   /* ---------- Дашборд ---------- */
@@ -164,20 +217,33 @@
       b.addEventListener("click", () => { location.hash = "analytics"; }));
   }
 
-  /* ---------- Боты ---------- */
+  /* ---------- Боты (несколько, переключение) ---------- */
   function renderBots() {
-    $("#bots-grid").innerHTML = state.bots.map(b => `
-      <div class="tcard">
+    $("#bots-grid").innerHTML = state.bots.map(b => {
+      const isActive = b.token && b.token === state.token;
+      const canActivate = !!b.token;
+      return `<div class="tcard">
         <h4>${b.name}</h4>
         <div class="meta">${b.handle}</div>
         <div class="row"><span>Статус</span><b style="color:${b.status === "active" ? "var(--ok)" : "var(--muted)"}">${b.status === "active" ? "активен" : "ожидание"}</b></div>
-        <div class="row"><span>Последняя активность</span><b>${timeAgo(b.lastSeen)}</b></div>
-        <div class="row"><span>Токен</span><b>${b.tokenSet ? "✅ задан" : "—"}</b></div>
+        <div class="row"><span>Токен</span><b>${b.token ? "✅ задан" : "—"}</b></div>
+        <div class="row"><span>Роль</span><b>${isActive ? "⭐ активный" : (canActivate ? "подключён" : "не подключён")}</b></div>
         <div class="actions">
+          ${canActivate ? `<button class="btn btn-primary btn-sm" data-activate="${b.id}">${isActive ? "Активен" : "Сделать активным"}</button>` : ""}
           <button class="btn btn-ghost btn-sm" data-ping="${b.id}">🏓 Пинг</button>
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
 
+    $$("#bots-grid [data-activate]").forEach(btn => btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.activate);
+      const b = state.bots.find(x => x.id === id);
+      if (b && b.token) {
+        state.token = b.token; state.bot = { id: b.id, username: b.username, name: b.name };
+        state.mode = "live"; save();
+        toast("Активен: @" + b.username); updateBadge(); renderBots(); renderDashboard();
+      }
+    }));
     $$("#bots-grid [data-ping]").forEach(b =>
       b.addEventListener("click", () => toast("Пинг бота #" + b.dataset.ping + " — ок (демо)")));
   }
@@ -231,6 +297,22 @@
     return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet"><path class="line" d="${path}"></path>${dots}</svg>`;
   }
   function renderAnalytics() {
+    const sel = $("#analytics-channel");
+    sel.innerHTML = state.channels.map(c => `<option value="${c.id}">${c.name} (${c.handle})</option>`).join("");
+    const drawHist = () => {
+      const id = Number(sel.value);
+      const h = state.subsHistory[id] || [];
+      if (!h.length) {
+        $("#analytics-history").innerHTML = `<p class="muted">Нет данных. В Live-режиме снимки подписчиков копятся ежедневно автоматически.</p>`;
+        return;
+      }
+      const labels = h.map(p => dayKey(p.ts).slice(5));
+      $("#analytics-history").innerHTML = lineChart(h.map(p => p.subs), labels) +
+        `<div class="legend"><span><i style="background:var(--ok)"></i>подписчики (всего ${fmtNum(h[h.length - 1].subs)})</span></div>`;
+    };
+    sel.onchange = drawHist;
+    drawHist();
+
     const days = 7;
     const labels = [];
     for (let i = days - 1; i >= 0; i--) labels.push(i === 0 ? "сейчас" : "-" + i);
@@ -312,13 +394,20 @@
     draw(sel.value);
   }
 
+  /* ---------- Консоль Bot API ---------- */
+  function renderConsole() { /* данные берутся из полей при клике */ }
+  function showConsole(resp, isErr) {
+    const el = $("#console-response");
+    el.classList.remove("hidden");
+    el.classList.toggle("err", !!isErr);
+    el.innerHTML = "<pre>" + escapeHtml(JSON.stringify(resp, null, 2)) + "</pre>";
+  }
+
   /* ---------- Вход / выход ---------- */
   function enterApp() {
     $("#login").classList.add("hidden");
     $("#app").classList.remove("hidden");
-    const badge = $("#conn-status");
-    if (state.mode === "live") { badge.textContent = "Live"; badge.className = "badge badge-live"; }
-    else { badge.textContent = "Демо"; badge.className = "badge badge-demo"; }
+    updateBadge();
     route();
   }
   function logout() {
@@ -336,7 +425,8 @@
         c.subs = r.result.member_count;
       }
     }
-    save(); renderDashboard(); renderChannels();
+    takeSnapshot();
+    save(); renderDashboard(); renderChannels(); renderAnalytics();
     toast("Данные обновлены из Telegram ✅");
   }
 
@@ -394,6 +484,49 @@
       e.target.value = "";
     });
 
+    // Боты: webhook
+    const showWebhook = (r) => {
+      const el = $("#webhook-resp");
+      el.className = "msg " + (r.ok ? "ok" : "err");
+      el.textContent = r.ok ? "OK: " + JSON.stringify(r.result || r) : "Ошибка: " + (r.description || r.error);
+    };
+    $("#btn-webhook-set").addEventListener("click", async () => {
+      if (!state.token) { toast("Нужен Live-режим"); return; }
+      const url = $("#webhook-url").value.trim();
+      if (!url) { toast("Введите URL"); return; }
+      showWebhook(await tgApi("setWebhook", { url }));
+    });
+    $("#btn-webhook-get").addEventListener("click", async () => {
+      if (!state.token) { toast("Нужен Live-режим"); return; }
+      showWebhook(await tgApi("getWebhookInfo"));
+    });
+    $("#btn-webhook-del").addEventListener("click", async () => {
+      if (!state.token) { toast("Нужен Live-режим"); return; }
+      showWebhook(await tgApi("deleteWebhook", { drop_pending_updates: true }));
+    });
+
+    // Консоль
+    $("#btn-console-send").addEventListener("click", async () => {
+      if (!state.token) { toast("Сначала подключите бота (Live-режим)"); return; }
+      const method = $("#console-method").value.trim();
+      if (!method) { toast("Укажите метод"); return; }
+      let params = {};
+      const raw = $("#console-params").value.trim();
+      if (raw) { try { params = JSON.parse(raw); } catch (e) { toast("Ошибка JSON в параметрах"); return; } }
+      showConsole(await tgApi(method, params), false);
+    });
+    $("#btn-console-clear").addEventListener("click", () => {
+      $("#console-params").value = ""; $("#console-response").classList.add("hidden");
+    });
+    $("#btn-console-cmd").addEventListener("click", async () => {
+      if (!state.token || !state.bot) { toast("Сначала подключите бота (Live-режим)"); return; }
+      const cmd = $("#console-cmd").value.trim();
+      if (!cmd) { toast("Введите команду"); return; }
+      const r = await tgApi("sendMessage", { chat_id: state.bot.id, text: cmd });
+      showConsole(r, !r.ok);
+      toast(r.ok ? "Команда отправлена боту" : "Ошибка: " + (r.description || r.error));
+    });
+
     // Настройки
     $("#settings-token").value = state.token || "";
     $("#settings-api").value = state.apiBase || "";
@@ -404,23 +537,20 @@
       msg.className = "msg"; msg.textContent = "Проверяем токен через прокси…";
       const r = await tgConnect(token);
       if (r.ok) {
-        state.token = token; state.mode = "live";
-        state.bot = { id: r.result.id, username: r.result.username, name: r.result.first_name };
-        save();
+        upsertBot(r.result, token);
+        state.token = token; state.bot = { id: r.result.id, username: r.result.username, name: r.result.first_name };
+        state.mode = "live"; save();
         msg.className = "msg ok"; msg.textContent = "Бот подключён: @" + r.result.username;
-        const badge = $("#conn-status"); badge.textContent = "Live"; badge.className = "badge badge-live";
-        renderDashboard();
+        updateBadge(); renderBots(); renderDashboard();
       } else {
         msg.className = "msg err";
         msg.textContent = "Не удалось проверить токен (" + (r.description || r.error) + "). Проверьте токен и что сайт открыт через прокси/Netlify (путь /api).";
-        state.token = token; save();
       }
     });
     $("#btn-disconnect").addEventListener("click", () => {
-      state.token = ""; state.mode = "demo"; state.bot = null; save();
+      state.token = ""; state.bot = null; state.mode = "demo"; save();
       $("#settings-token").value = ""; $("#settings-msg").textContent = "";
-      const badge = $("#conn-status"); badge.textContent = "Демо"; badge.className = "badge badge-demo";
-      toast("Бот отключён, режим — демо"); renderDashboard();
+      updateBadge(); toast("Бот отключён, режим — демо"); renderBots(); renderDashboard();
     });
     $("#btn-save-api").addEventListener("click", () => {
       state.apiBase = $("#settings-api").value.trim(); save();
@@ -434,6 +564,9 @@
 
   /* ---------- Старт ---------- */
   bind();
+  // Сид-история подписчиков (для красивого графика сразу) + снимок за сегодня.
+  if (!state.subsHistory || !Object.keys(state.subsHistory).length) seedSubsHistory();
+  takeSnapshot();
   // Авто-подключение бота при открытии: токен берётся с локального прокси из
   // server/bot_token.json (не коммитится в git). Если файла нет — остаёмся в демо.
   if (!state.token) {
@@ -443,6 +576,7 @@
         if (cfg && cfg.token) {
           $("#settings-token").value = cfg.token;
           $("#btn-connect").click();
+          enterApp();
         }
       })
       .catch(() => {});

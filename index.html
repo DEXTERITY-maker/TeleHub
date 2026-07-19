@@ -33,6 +33,7 @@
         <a href="#analytics" class="nav-item">📈 Аналитика</a>
         <a href="#media" class="nav-item">🖼️ Медиа</a>
         <a href="#members" class="nav-item">👥 Участники</a>
+        <a href="#console" class="nav-item">🔧 Консоль</a>
         <a href="#settings" class="nav-item">⚙️ Настройки</a>
       </nav>
       <div class="sidebar-foot">
@@ -68,6 +69,19 @@
       <section id="view-bots" class="view hidden">
         <header class="view-head"><h2>Боты</h2></header>
         <div id="bots-grid" class="card-grid"></div>
+        <div class="panel">
+          <h3>Webhook (активный бот)</h3>
+          <p class="muted">Укажите URL, на который Telegram будет слать обновления. Требуется HTTPS.</p>
+          <label>URL вебхука
+            <input type="text" id="webhook-url" placeholder="https://example.com/telegram-hook" />
+          </label>
+          <div class="composer-actions">
+            <button id="btn-webhook-set" class="btn btn-primary">Установить</button>
+            <button id="btn-webhook-get" class="btn btn-ghost">Инфо</button>
+            <button id="btn-webhook-del" class="btn btn-danger">Удалить</button>
+          </div>
+          <div id="webhook-resp" class="msg"></div>
+        </div>
       </section>
 
       <!-- Композер -->
@@ -98,7 +112,12 @@
       <section id="view-analytics" class="view hidden">
         <header class="view-head"><h2>Аналитика</h2></header>
         <div class="panel">
-          <h3>Динамика подписчиков (7 дней)</h3>
+          <h3>Рост подписчиков</h3>
+          <select id="analytics-channel" class="analytics-select"></select>
+          <div id="analytics-history"></div>
+        </div>
+        <div class="panel">
+          <h3>Динамика подписчиков (7 дней, суммарно)</h3>
           <div id="analytics-subs"></div>
         </div>
         <div class="panel">
@@ -129,12 +148,39 @@
         </div>
       </section>
 
+      <!-- Консоль Bot API -->
+      <section id="view-console" class="view hidden">
+        <header class="view-head"><h2>Консоль Bot API</h2></header>
+        <div class="panel">
+          <h3>Вызов метода</h3>
+          <label>Метод
+            <input type="text" id="console-method" placeholder="sendMessage / getMe / sendPoll …" value="getMe" />
+          </label>
+          <label>Параметры (JSON)
+            <textarea id="console-params" rows="5" placeholder='{"chat_id": -1002709171672, "text": "привет"}'></textarea>
+          </label>
+          <div class="composer-actions">
+            <button id="btn-console-send" class="btn btn-primary">Отправить</button>
+            <button id="btn-console-clear" class="btn btn-ghost">Очистить</button>
+          </div>
+          <div id="console-response" class="console-resp hidden"></div>
+        </div>
+        <div class="panel">
+          <h3>Быстрый тест команды бота</h3>
+          <p class="muted">Отправляет команду самому боту (ответ придёт в его личку). Работает, если бот запущен и может отвечать.</p>
+          <label>Команда
+            <input type="text" id="console-cmd" placeholder="/start" />
+          </label>
+          <button id="btn-console-cmd" class="btn btn-primary">Отправить команду</button>
+        </div>
+      </section>
+
       <!-- Настройки -->
       <section id="view-settings" class="view hidden">
         <header class="view-head"><h2>Настройки</h2></header>
         <div class="panel">
           <h3>Подключение бота</h3>
-          <p class="muted">Вставьте токен от @BotFather. TeleHub проверит его через прокси к Telegram Bot API.</p>
+          <p class="muted">Вставьте токен от @BotFather. TeleHub проверит его через прокси к Telegram Bot API. Можно подключить несколько ботов и переключаться.</p>
           <label>Токен бота
             <input type="password" id="settings-token" placeholder="123456789:AAE…" />
           </label>
