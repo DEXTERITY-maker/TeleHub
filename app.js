@@ -434,5 +434,18 @@
 
   /* ---------- Старт ---------- */
   bind();
+  // Авто-подключение бота при открытии: токен берётся с локального прокси из
+  // server/bot_token.json (не коммитится в git). Если файла нет — остаёмся в демо.
+  if (!state.token) {
+    fetch("server/bot_token.json")
+      .then(r => r.ok ? r.json() : null)
+      .then(cfg => {
+        if (cfg && cfg.token) {
+          $("#settings-token").value = cfg.token;
+          $("#btn-connect").click();
+        }
+      })
+      .catch(() => {});
+  }
   if (state.mode === "live") enterApp();
 })();
