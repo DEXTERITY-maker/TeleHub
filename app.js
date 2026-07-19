@@ -48,6 +48,7 @@
   }
 
   let state = load();
+  let apiAvailable = false;
 
   function load() {
     try {
@@ -84,6 +85,28 @@
     const badge = $("#conn-status");
     if (state.mode === "live") { badge.textContent = "Live"; badge.className = "badge badge-live"; }
     else { badge.textContent = "Демо"; badge.className = "badge badge-demo"; }
+  }
+
+  /* ---------- Адаптация к среде (доступность Live API) ---------- */
+  async function detectApi() {
+    try {
+      const res = await fetch(apiUrl("/api/connect"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "x" }),
+      });
+      const txt = await res.text();
+      try { JSON.parse(txt); return true; } catch (e) { return false; }
+    } catch (e) { return false; }
+  }
+  function updateApiBanner() {
+    const el = $("#api-banner");
+    if (!apiAvailable && !state.apiBase) {
+      el.classList.remove("hidden");
+      el.innerHTML = "⚠️ Live API недоступен на этом хостинге (нет сервера). Для публикации в Telegram укажите <b>API base</b> (локальный прокси) в Настройках или задеплойте на Netlify. <button id=\"banner-close\" class=\"btn btn-ghost btn-sm\">Понятно</button>";
+      const c = $("#banner-close"); if (c) c.onclick = () => el.classList.add("hidden");
+    } else {
+      el.classList.add("hidden");
+    }
   }
 
   /* ---------- Telegram API через прокси ---------- */
@@ -533,6 +556,11 @@
     $("#btn-connect").addEventListener("click", async () => {
       const token = $("#settings-token").value.trim();
       const msg = $("#settings-msg");
+      if (!apiAvailable && !state.apiBase) {
+        msg.className = "msg err";
+        msg.textContent = "API недоступен на этом хостинге. Укажите API base (локальный прокси) в Настройках или задеплойте на Netlify.";
+        return;
+      }
       if (!token) { msg.className = "msg err"; msg.textContent = "Введите токен."; return; }
       msg.className = "msg"; msg.textContent = "Проверяем токен через прокси…";
       const r = await tgConnect(token);
@@ -567,19 +595,25 @@
   // Сид-история подписчиков (для красивого графика сразу) + снимок за сегодня.
   if (!state.subsHistory || !Object.keys(state.subsHistory).length) seedSubsHistory();
   takeSnapshot();
-  // Авто-подключение бота при открытии: токен берётся с локального прокси из
-  // server/bot_token.json (не коммитится в git). Если файла нет — остаёмся в демо.
-  if (!state.token) {
-    fetch("server/bot_token.json")
-      .then(r => r.ok ? r.json() : null)
-      .then(cfg => {
-        if (cfg && cfg.token) {
-          $("#settings-token").value = cfg.token;
-          $("#btn-connect").click();
-          enterApp();
-        }
-      })
-      .catch(() => {});
-  }
-  if (state.mode === "live") enterApp();
+  // Адаптация к среде: определяем, доступен ли Live API (локальный прокси /
+  // Netlify-функция / иной хостинг). На GitHub Pages сервера нет -> показываем баннер.
+  (async () => {
+    apiAvailable = state.apiBase ? true : await detectApi();
+    updateApiBanner();
+    // Авто-подключение бота при открытии: токен берётся с локального прокси из
+    // server/bot_token.json (не коммитится в git). Только если API доступен.
+    if (!state.token && apiAvailable) {
+      fetch("server/bot_token.json")
+        .then(r => r.ok ? r.json() : null)
+        .then(cfg => {
+          if (cfg && cfg.token) {
+            $("#settings-token").value = cfg.token;
+            $("#btn-connect").click();
+            enterApp();
+          }
+        })
+        .catch(() => {});
+    }
+    if (state.mode === "live") enterApp();
+  })();
 })();
