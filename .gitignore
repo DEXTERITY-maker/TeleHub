@@ -1,5 +1,9 @@
 # TeleHub
 server/*.token
+server/__pycache__/
+__pycache__/
+*.pyc
+*.log
 node_modules/
 .netlify/
 .DS_Store
