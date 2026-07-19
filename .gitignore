@@ -1,0 +1,5 @@
+# TeleHub
+server/*.token
+node_modules/
+.netlify/
+.DS_Store

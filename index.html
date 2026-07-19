@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TeleHub — панель управления Telegram</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>" />
+</head>
+<body data-theme="dark">
+
+  <!-- ===================== ЭКРАН ВХОДА ===================== -->
+  <section id="login" class="login-screen">
+    <div class="login-card">
+      <div class="login-logo">🤖</div>
+      <h1>TeleHub</h1>
+      <p class="login-sub">Управляйте своими каналами, группами и ботами Telegram из единой панели.</p>
+      <button id="btn-login-tg" class="btn btn-primary btn-block">Войти через Telegram</button>
+      <button id="btn-demo" class="btn btn-ghost btn-block">Демо-режим: войти без бота</button>
+      <p class="login-note">Данные хранятся локально в браузере (localStorage). Токен бота не покидает устройство без вашего действия.</p>
+    </div>
+  </section>
+
+  <!-- ===================== ОСНОВНОЕ ПРИЛОЖЕНИЕ ===================== -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">🤖 TeleHub</div>
+      <nav>
+        <a href="#dashboard" class="nav-item active">📊 Дашборд</a>
+        <a href="#channels" class="nav-item">📢 Каналы</a>
+        <a href="#bots" class="nav-item">🤖 Боты</a>
+        <a href="#composer" class="nav-item">✍️ Создать пост</a>
+        <a href="#analytics" class="nav-item">📈 Аналитика</a>
+        <a href="#media" class="nav-item">🖼️ Медиа</a>
+        <a href="#members" class="nav-item">👥 Участники</a>
+        <a href="#settings" class="nav-item">⚙️ Настройки</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="conn-status" class="badge badge-demo">Демо</span>
+        <button id="btn-logout" class="btn btn-ghost btn-sm">Выйти</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- Дашборд -->
+      <section id="view-dashboard" class="view">
+        <header class="view-head">
+          <h2>Дашборд</h2>
+          <div id="dash-summary" class="summary"></div>
+        </header>
+        <div id="stat-cards" class="stat-grid"></div>
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Последняя активность</h3>
+            <button id="btn-refresh" class="btn btn-ghost btn-sm hidden">🔄 Обновить из Telegram</button>
+          </div>
+          <ul id="activity-list" class="activity"></ul>
+        </div>
+      </section>
+
+      <!-- Каналы -->
+      <section id="view-channels" class="view hidden">
+        <header class="view-head"><h2>Каналы</h2></header>
+        <div id="channels-grid" class="card-grid"></div>
+      </section>
+
+      <!-- Боты -->
+      <section id="view-bots" class="view hidden">
+        <header class="view-head"><h2>Боты</h2></header>
+        <div id="bots-grid" class="card-grid"></div>
+      </section>
+
+      <!-- Композер -->
+      <section id="view-composer" class="view hidden">
+        <header class="view-head"><h2>Создать пост</h2></header>
+        <div class="composer">
+          <label>Канал / чат
+            <select id="composer-target"></select>
+          </label>
+          <label>Текст сообщения
+            <textarea id="composer-text" rows="6" placeholder="Напишите что-нибудь…"></textarea>
+          </label>
+          <div class="composer-row">
+            <label class="inline">Запланировать
+              <input type="checkbox" id="composer-schedule" />
+            </label>
+            <input type="datetime-local" id="composer-when" disabled />
+          </div>
+          <div class="composer-actions">
+            <button id="btn-preview" class="btn btn-ghost">Предпросмотр</button>
+            <button id="btn-publish" class="btn btn-primary">Опубликовать</button>
+          </div>
+          <div id="composer-preview" class="preview hidden"></div>
+        </div>
+      </section>
+
+      <!-- Аналитика -->
+      <section id="view-analytics" class="view hidden">
+        <header class="view-head"><h2>Аналитика</h2></header>
+        <div class="panel">
+          <h3>Динамика подписчиков (7 дней)</h3>
+          <div id="analytics-subs"></div>
+        </div>
+        <div class="panel">
+          <h3>Просмотры по каналам</h3>
+          <div id="analytics-views"></div>
+        </div>
+      </section>
+
+      <!-- Медиа -->
+      <section id="view-media" class="view hidden">
+        <header class="view-head">
+          <h2>Медиа-галерея</h2>
+          <label class="upload-btn btn btn-primary btn-sm">⬆️ Загрузить
+            <input type="file" id="media-input" accept="image/*" multiple hidden />
+          </label>
+        </header>
+        <div id="media-grid" class="media-grid"></div>
+      </section>
+
+      <!-- Участники -->
+      <section id="view-members" class="view hidden">
+        <header class="view-head">
+          <h2>Участники</h2>
+          <select id="members-group" class="members-select"></select>
+        </header>
+        <div class="panel">
+          <div id="members-list" class="members"></div>
+        </div>
+      </section>
+
+      <!-- Настройки -->
+      <section id="view-settings" class="view hidden">
+        <header class="view-head"><h2>Настройки</h2></header>
+        <div class="panel">
+          <h3>Подключение бота</h3>
+          <p class="muted">Вставьте токен от @BotFather. TeleHub проверит его через прокси к Telegram Bot API.</p>
+          <label>Токен бота
+            <input type="password" id="settings-token" placeholder="123456789:AAE…" />
+          </label>
+          <div class="composer-actions">
+            <button id="btn-connect" class="btn btn-primary">Подключить</button>
+            <button id="btn-disconnect" class="btn btn-ghost">Отключить бота</button>
+          </div>
+          <div id="settings-msg" class="msg"></div>
+        </div>
+        <div class="panel">
+          <h3>API base (для деплоя)</h3>
+          <p class="muted">Оставьте пустым, если сайт открыт через прокси/Netlify (путь /api относительный). Для GitHub Pages укажите URL вашего прокси, напр. http://192.168.1.10:8740</p>
+          <label>API base URL
+            <input type="text" id="settings-api" placeholder="http://127.0.0.1:8740 (пусто = относительный /api)" />
+          </label>
+          <button id="btn-save-api" class="btn btn-ghost btn-sm">Сохранить</button>
+        </div>
+        <div class="panel">
+          <h3>Данные</h3>
+          <button id="btn-reset" class="btn btn-danger">Сбросить демо-данные</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

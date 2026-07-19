@@ -1,0 +1,19 @@
+# Netlify config for TeleHub
+# Статика + serverless-прокси Telegram (обход CORS в браузере).
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+# /api/connect -> функция прокси (getMe)
+[[redirects]]
+  from = "/api/connect"
+  to = "/.netlify/functions/tg"
+  status = 200
+  force = true
+
+# /api/<method> -> функция прокси (любой Bot API метод)
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/tg/:splat"
+  status = 200
+  force = true
