@@ -7,6 +7,7 @@
   "use strict";
 
   const STORE_KEY = "telehub.state.v1";
+  const THEME_KEY = "telehub.theme";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -49,13 +50,26 @@
 
   let state = load();
   let apiAvailable = false;
+  let analyticsFocus = null;      // id канала, выбранного кнопкой «Стата»
 
   function load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
-      if (raw) return Object.assign(seed(), JSON.parse(raw));
+      if (raw) return sanitize(Object.assign(seed(), JSON.parse(raw)));
     } catch (e) { /* ignore */ }
     return seed();
+  }
+  // Защита от повреждённых/устаревших данных в localStorage.
+  function sanitize(s) {
+    if (!Array.isArray(s.channels)) s.channels = [];
+    if (!Array.isArray(s.bots)) s.bots = [];
+    if (!Array.isArray(s.posts)) s.posts = [];
+    if (!Array.isArray(s.activity)) s.activity = [];
+    if (!Array.isArray(s.media)) s.media = [];
+    if (!s.members || typeof s.members !== "object") s.members = {};
+    if (!s.subsHistory || typeof s.subsHistory !== "object") s.subsHistory = {};
+    s.mode = s.mode === "live" ? "live" : "demo";
+    return s;
   }
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
@@ -69,22 +83,41 @@
   }
   function timeAgo(ts) {
     const s = Math.floor((Date.now() - ts) / 1000);
-    if (s < 60) return s + " с назад";
+    if (s < 60) return s < 0 ? "только что" : s + " с назад";
     const m = Math.floor(s / 60); if (m < 60) return m + " мин назад";
     const h = Math.floor(m / 60); if (h < 24) return h + " ч назад";
     const d = Math.floor(h / 24); return d + " дн назад";
   }
-  function dayKey(ts) { const d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  function dayKey(ts) {
+    const d = new Date(ts);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
   function toast(msg) {
     const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2800);
   }
   function apiUrl(p) { return (state.apiBase || "").replace(/\/$/, "") + p; }
-  function escapeHtml(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
+  }
   function updateBadge() {
     const badge = $("#conn-status");
     if (state.mode === "live") { badge.textContent = "Live"; badge.className = "badge badge-live"; }
     else { badge.textContent = "Демо"; badge.className = "badge badge-demo"; }
+  }
+
+  /* ---------- Тема (тёмная/светлая) ---------- */
+  function applyTheme() {
+    let t = "dark";
+    try { t = localStorage.getItem(THEME_KEY) || "dark"; } catch (e) {}
+    document.body.dataset.theme = t === "light" ? "light" : "dark";
+  }
+  function toggleTheme() {
+    const next = document.body.dataset.theme === "light" ? "dark" : "light";
+    document.body.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
   }
 
   /* ---------- Адаптация к среде (доступность Live API) ---------- */
@@ -111,6 +144,9 @@
 
   /* ---------- Telegram API через прокси ---------- */
   async function tgConnect(token) {
+    if (!apiAvailable && !state.apiBase) {
+      return { ok: false, error: "Live API недоступен — укажите API base в Настройках" };
+    }
     try {
       const res = await fetch(apiUrl("/api/connect"), {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -120,6 +156,9 @@
     } catch (e) { return { ok: false, error: e.message }; }
   }
   async function tgApi(method, params = {}) {
+    if (!apiAvailable && !state.apiBase) {
+      return { ok: false, error: "Live API недоступен — укажите API base в Настройках" };
+    }
     try {
       const res = await fetch(apiUrl("/api/" + method), {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -175,36 +214,56 @@
 
   /* ---------- Роутинг ---------- */
   function route() {
+    const known = ["dashboard", "channels", "bots", "composer", "analytics", "media", "members", "console", "settings"];
     const hash = location.hash.replace("#", "") || "dashboard";
+    const current = known.includes(hash) ? hash : "dashboard";
     $$(".view").forEach(v => v.classList.add("hidden"));
     $$(".nav-item").forEach(a => a.classList.remove("active"));
-    const view = $("#view-" + hash);
+    const view = document.getElementById("view-" + current);
     if (view) view.classList.remove("hidden");
-    const nav = $(`.nav-item[href="#${hash}"]`);
-    if (nav) nav.classList.add("active");
-    if (hash === "dashboard") renderDashboard();
-    if (hash === "channels") renderChannels();
-    if (hash === "bots") renderBots();
-    if (hash === "composer") renderComposerTargets();
-    if (hash === "analytics") renderAnalytics();
-    if (hash === "media") renderMedia();
-    if (hash === "members") renderMembers();
-    if (hash === "console") renderConsole();
+    $$(".nav-item").forEach(a => { if (a.getAttribute("href") === "#" + current) a.classList.add("active"); });
+    if (current === "dashboard") renderDashboard();
+    if (current === "channels") renderChannels();
+    if (current === "bots") renderBots();
+    if (current === "composer") renderComposerTargets();
+    if (current === "analytics") renderAnalytics();
+    if (current === "media") renderMedia();
+    if (current === "members") renderMembers();
+    if (current === "console") renderConsole();
   }
 
   /* ---------- Дашборд ---------- */
+  function weeklyGrowth() {
+    let delta = 0, has = false;
+    const weekAgo = Date.now() - 7 * 86400000;
+    state.channels.forEach(c => {
+      const h = state.subsHistory[c.id] || [];
+      if (!h.length) return;
+      has = true;
+      const last = h[h.length - 1].subs;
+      let prev = h[0].subs;
+      for (let i = h.length - 1; i >= 0; i--) {
+        if (h[i].ts <= weekAgo) { prev = h[i].subs; break; }
+      }
+      delta += last - prev;
+    });
+    return { delta, has };
+  }
   function renderDashboard() {
     const totalSubs = state.channels.reduce((a, c) => a + c.subs, 0);
     const totalPosts = state.posts.length + state.channels.reduce((a, c) => a + c.posts, 0);
     const totalViews = state.channels.reduce((a, c) => a + c.views, 0);
+    const g = weeklyGrowth();
     $("#dash-summary").textContent =
       `${state.channels.length} каналов · ${state.bots.length} ботов · режим: ${state.mode === "live" ? "живой" : "демо"}`;
     $("#btn-refresh").classList.toggle("hidden", state.mode !== "live");
 
     const cards = [
-      { label: "Подписчики (всего)", value: fmtNum(totalSubs), delta: "+13 за неделю", up: true },
+      { label: "Подписчики (всего)", value: fmtNum(totalSubs),
+        delta: g.has ? (g.delta >= 0 ? "+" : "") + fmtNum(g.delta) + " за неделю" : "нет данных за 7 дней",
+        up: g.delta >= 0 },
       { label: "Постов", value: fmtNum(totalPosts), delta: "всего опубликовано", up: true },
-      { label: "Просмотры", value: fmtNum(totalViews), delta: "+4.2K за неделю", up: true },
+      { label: "Просмотры", value: fmtNum(totalViews), delta: "за всё время", up: true },
       { label: "Боты онлайн", value: state.bots.filter(b => b.status === "active").length + "/" + state.bots.length, delta: "активны", up: true },
     ];
     $("#stat-cards").innerHTML = cards.map(c => `
@@ -215,29 +274,32 @@
       </div>`).join("");
 
     $("#activity-list").innerHTML = state.activity.map(a => `
-      <li><span class="dot"></span><span>${a.text}</span><span class="when">${timeAgo(a.at)}</span></li>`).join("");
+      <li><span class="dot"></span><span>${escapeHtml(a.text)}</span><span class="when">${timeAgo(a.at)}</span></li>`).join("");
   }
 
   /* ---------- Каналы ---------- */
   function renderChannels() {
     $("#channels-grid").innerHTML = state.channels.map(c => `
       <div class="tcard">
-        <h4>${c.name}</h4>
-        <div class="meta">${c.handle} · ${c.type === "group" ? "группа" : "канал"}</div>
+        <h4>${escapeHtml(c.name)}</h4>
+        <div class="meta">${escapeHtml(c.handle)} · ${c.type === "group" ? "группа" : "канал"}</div>
         <div class="row"><span>Подписчики</span><b>${fmtNum(c.subs)}</b></div>
         <div class="row"><span>Рост</span><b style="color:${c.growth >= 0 ? "var(--ok)" : "var(--danger)"}">${c.growth >= 0 ? "+" : ""}${c.growth}</b></div>
         <div class="row"><span>Постов</span><b>${c.posts}</b></div>
         <div class="row"><span>Просмотры</span><b>${fmtNum(c.views)}</b></div>
         <div class="actions">
-          <button class="btn btn-primary btn-sm" data-post="${c.handle}">✍️ Пост</button>
-          <button class="btn btn-ghost btn-sm" data-stat="${c.handle}">📈 Стата</button>
+          <button class="btn btn-primary btn-sm" data-post="${escapeHtml(c.handle)}">✍️ Пост</button>
+          <button class="btn btn-ghost btn-sm" data-stat="${c.id}">📈 Стата</button>
         </div>
       </div>`).join("");
 
     $$("#channels-grid [data-post]").forEach(b =>
       b.addEventListener("click", () => { location.hash = "composer"; renderComposerTargets(b.dataset.post); }));
     $$("#channels-grid [data-stat]").forEach(b =>
-      b.addEventListener("click", () => { location.hash = "analytics"; }));
+      b.addEventListener("click", () => {
+        analyticsFocus = Number(b.dataset.stat);
+        if (location.hash === "#analytics") route(); else location.hash = "analytics";
+      }));
   }
 
   /* ---------- Боты (несколько, переключение) ---------- */
@@ -246,11 +308,12 @@
       const isActive = b.token && b.token === state.token;
       const canActivate = !!b.token;
       return `<div class="tcard">
-        <h4>${b.name}</h4>
-        <div class="meta">${b.handle}</div>
+        <h4>${escapeHtml(b.name)}</h4>
+        <div class="meta">${escapeHtml(b.handle)}</div>
         <div class="row"><span>Статус</span><b style="color:${b.status === "active" ? "var(--ok)" : "var(--muted)"}">${b.status === "active" ? "активен" : "ожидание"}</b></div>
         <div class="row"><span>Токен</span><b>${b.token ? "✅ задан" : "—"}</b></div>
         <div class="row"><span>Роль</span><b>${isActive ? "⭐ активный" : (canActivate ? "подключён" : "не подключён")}</b></div>
+        <div class="row"><span>Активность</span><b>${b.lastSeen ? timeAgo(b.lastSeen) : "—"}</b></div>
         <div class="actions">
           ${canActivate ? `<button class="btn btn-primary btn-sm" data-activate="${b.id}">${isActive ? "Активен" : "Сделать активным"}</button>` : ""}
           <button class="btn btn-ghost btn-sm" data-ping="${b.id}">🏓 Пинг</button>
@@ -267,14 +330,33 @@
         toast("Активен: @" + b.username); updateBadge(); renderBots(); renderDashboard();
       }
     }));
-    $$("#bots-grid [data-ping]").forEach(b =>
-      b.addEventListener("click", () => toast("Пинг бота #" + b.dataset.ping + " — ок (демо)")));
+    $$("#bots-grid [data-ping]").forEach(btn => btn.addEventListener("click", async () => {
+      const id = Number(btn.dataset.ping);
+      const b = state.bots.find(x => x.id === id);
+      if (!b) return;
+      if (state.mode === "live" && b.token) {
+        const prevToken = state.token;
+        state.token = b.token;
+        const r = await tgApi("getMe");
+        state.token = prevToken;
+        if (r.ok) {
+          b.status = "active"; b.lastSeen = Date.now(); save();
+          toast("✅ @" + b.username + " отвечает (ping ok)");
+        } else {
+          toast("⛔ @" + b.username + ": " + (r.description || r.error || "нет ответа"));
+        }
+      } else {
+        toast("Пинг бота #" + id + " — ок (демо)");
+      }
+      renderBots();
+    }));
   }
 
   /* ---------- Композер ---------- */
   function renderComposerTargets(preselect) {
     const sel = $("#composer-target");
-    sel.innerHTML = state.channels.map(c => `<option value="${c.handle}">${c.name} (${c.handle})</option>`).join("");
+    sel.innerHTML = state.channels.map(c =>
+      `<option value="${escapeHtml(c.handle)}">${escapeHtml(c.name)} (${escapeHtml(c.handle)})</option>`).join("");
     if (preselect) sel.value = preselect;
   }
 
@@ -288,6 +370,7 @@
     return arr;
   }
   function barChart(values, labels, color) {
+    if (!values.length) return `<p class="muted">Нет данных для графика.</p>`;
     const w = 600, h = 220, pad = 34;
     const max = Math.max(...values, 1);
     const n = values.length;
@@ -306,6 +389,15 @@
   }
   function lineChart(values, labels) {
     const w = 600, h = 220, pad = 34;
+    if (!values.length) return `<p class="muted">Нет данных для графика.</p>`;
+    if (values.length === 1) {
+      const cx = (w / 2).toFixed(1), cy = ((h - pad) / 2).toFixed(1);
+      return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">
+        <circle cx="${cx}" cy="${cy}" r="4" style="fill:var(--ok)"></circle>
+        <text class="bar-label" x="${cx}" y="${(h - 10).toFixed(1)}" text-anchor="middle">${labels[0] || ""}</text>
+        <text class="bar-label" x="${cx}" y="${((h - pad) / 2 - 10).toFixed(1)}" text-anchor="middle">${fmtNum(values[0])}</text>
+      </svg>`;
+    }
     const max = Math.max(...values, 1), min = Math.min(...values, 0);
     const range = (max - min) || 1;
     const n = values.length;
@@ -321,7 +413,13 @@
   }
   function renderAnalytics() {
     const sel = $("#analytics-channel");
-    sel.innerHTML = state.channels.map(c => `<option value="${c.id}">${c.name} (${c.handle})</option>`).join("");
+    sel.innerHTML = state.channels.map(c =>
+      `<option value="${c.id}">${escapeHtml(c.name)} (${escapeHtml(c.handle)})</option>`).join("");
+    if (analyticsFocus != null) {
+      const exists = [...sel.options].some(o => Number(o.value) === analyticsFocus);
+      if (exists) sel.value = String(analyticsFocus);
+      analyticsFocus = null;
+    }
     const drawHist = () => {
       const id = Number(sel.value);
       const h = state.subsHistory[id] || [];
@@ -350,6 +448,19 @@
   }
 
   /* ---------- Медиа ---------- */
+  function openDataUrl(dataUrl) {
+    // data: URL нельзя открыть window.open — конвертируем в blob-URL.
+    fetch(dataUrl)
+      .then(r => r.blob())
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.target = "_blank"; a.rel = "noopener";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      })
+      .catch(() => toast("Не удалось открыть изображение"));
+  }
   function renderMedia() {
     const grid = $("#media-grid");
     if (!state.media.length) {
@@ -358,11 +469,11 @@
     }
     grid.innerHTML = state.media.map(m => `
       <div class="media-item">
-        <img src="${m.dataUrl}" alt="${m.name}" data-id="${m.id}" />
-        <div class="cap"><span>${m.name}</span><button class="del" data-del="${m.id}">✕</button></div>
+        <img src="${m.dataUrl}" alt="${escapeHtml(m.name)}" data-id="${m.id}" />
+        <div class="cap"><span>${escapeHtml(m.name)}</span><button class="del" data-del="${m.id}">✕</button></div>
       </div>`).join("");
     $$("#media-grid img").forEach(img =>
-      img.addEventListener("click", () => window.open(img.src, "_blank")));
+      img.addEventListener("click", () => openDataUrl(img.src)));
     $$("#media-grid [data-del]").forEach(b =>
       b.addEventListener("click", () => {
         state.media = state.media.filter(x => x.id != b.dataset.del);
@@ -388,14 +499,14 @@
     seedMembers();
     const groups = state.channels.filter(c => c.type === "group");
     const sel = $("#members-group");
-    sel.innerHTML = groups.map(g => `<option value="${g.id}">${g.name}</option>`).join("");
+    sel.innerHTML = groups.map(g => `<option value="${g.id}">${escapeHtml(g.name)}</option>`).join("");
     if (!groups.length) { $("#members-list").innerHTML = `<p class="muted">Нет групп для отображения.</p>`; return; }
     const draw = (gid) => {
       const list = state.members[gid] || [];
       $("#members-list").innerHTML = list.map((m, i) => `
         <div class="member">
-          <div class="avatar">${m.name[0]}</div>
-          <div class="info"><b>${m.name}</b><span>${m.handle}</span></div>
+          <div class="avatar">${escapeHtml((m.name || "?")[0])}</div>
+          <div class="info"><b>${escapeHtml(m.name)}</b><span>${escapeHtml(m.handle)}</span></div>
           <span class="role ${m.role}">${m.role === "admin" ? "админ" : "участник"}</span>
           <div class="m-actions">
             <button class="btn btn-ghost btn-sm" data-role="${gid}:${i}">${m.role === "admin" ? "снять" : "в админы"}</button>
@@ -443,14 +554,37 @@
     if (state.mode !== "live" || !state.token) return;
     toast("Обновляем из Telegram…");
     for (const c of state.channels) {
-      const r = await tgApi("getChat", { chat_id: c.id });
-      if (r.ok && r.result && typeof r.result.member_count === "number") {
-        c.subs = r.result.member_count;
+      // getChat не отдаёт member_count для каналов — используем getChatMemberCount.
+      const r = await tgApi("getChatMemberCount", { chat_id: c.id });
+      if (r.ok && typeof r.result === "number") {
+        c.subs = r.result;
       }
     }
     takeSnapshot();
     save(); renderDashboard(); renderChannels(); renderAnalytics();
     toast("Данные обновлены из Telegram ✅");
+  }
+
+  /* ---------- Авто-подключение по токену из server/bot_token.json ---------- */
+  async function autoToken() {
+    // Новый способ: прокси отдаёт токен через GET /api/token (сам файл
+    // статикой не раздаётся, чтобы не светить токен в сети).
+    try {
+      const r = await fetch(apiUrl("/api/token"));
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.ok && j.token) return j.token;
+      }
+    } catch (e) { /* ignore */ }
+    // Старый способ (локальный прокси): файл server/bot_token.json.
+    try {
+      const r = await fetch("server/bot_token.json");
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.token) return j.token;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
   }
 
   /* ---------- События ---------- */
@@ -460,6 +594,7 @@
       toast("В статике используйте демо-режим или подключите бота в настройках (живой режим)"));
     $("#btn-logout").addEventListener("click", logout);
     $("#btn-refresh").addEventListener("click", refreshFromTelegram);
+    $("#btn-theme").addEventListener("click", toggleTheme);
     window.addEventListener("hashchange", route);
 
     // Композер
@@ -474,14 +609,26 @@
       const text = $("#composer-text").value.trim();
       const target = $("#composer-target").value;
       if (!text) { toast("Введите текст поста"); return; }
+      if (!target) { toast("Нет доступных каналов — добавьте канал"); return; }
       const scheduled = $("#composer-schedule").checked;
       const when = $("#composer-when").value;
       const ch = state.channels.find(c => c.handle === target);
 
+      let scheduleDate = null;
+      if (scheduled) {
+        if (!when) { toast("Укажите время публикации"); return; }
+        scheduleDate = Math.floor(new Date(when).getTime() / 1000);
+        if (!Number.isFinite(scheduleDate) || scheduleDate < Math.floor(Date.now() / 1000) + 10) {
+          toast("Время должно быть минимум через 10 секунд в будущем"); return;
+        }
+      }
+
       if (state.mode === "live" && state.token && ch) {
-        const r = await tgApi("sendMessage", { chat_id: ch.id, text });
+        const params = { chat_id: ch.id, text };
+        if (scheduleDate) params.schedule_date = scheduleDate; // планирование в Telegram (каналы)
+        const r = await tgApi("sendMessage", params);
         if (!r.ok) { toast("Ошибка Telegram: " + (r.description || r.error || "неизвестно")); return; }
-        toast("Опубликовано в Telegram ✅");
+        toast(scheduleDate ? "Пост запланирован в Telegram ✅" : "Опубликовано в Telegram ✅");
       } else {
         toast(scheduled ? "Пост запланирован (демо)" : "Опубликован (демо)");
       }
@@ -490,6 +637,7 @@
       if (ch) ch.posts += 1;
       save();
       $("#composer-text").value = ""; $("#composer-preview").classList.add("hidden");
+      $("#composer-schedule").checked = false; $("#composer-when").value = ""; $("#composer-when").disabled = true;
       renderDashboard();
     });
 
@@ -536,7 +684,8 @@
       let params = {};
       const raw = $("#console-params").value.trim();
       if (raw) { try { params = JSON.parse(raw); } catch (e) { toast("Ошибка JSON в параметрах"); return; } }
-      showConsole(await tgApi(method, params), false);
+      const r = await tgApi(method, params);
+      showConsole(r, !r.ok);
     });
     $("#btn-console-clear").addEventListener("click", () => {
       $("#console-params").value = ""; $("#console-response").classList.add("hidden");
@@ -564,7 +713,7 @@
       if (!token) { msg.className = "msg err"; msg.textContent = "Введите токен."; return; }
       msg.className = "msg"; msg.textContent = "Проверяем токен через прокси…";
       const r = await tgConnect(token);
-      if (r.ok) {
+      if (r.ok && r.result && r.result.username) {
         upsertBot(r.result, token);
         state.token = token; state.bot = { id: r.result.id, username: r.result.username, name: r.result.first_name };
         state.mode = "live"; save();
@@ -586,11 +735,13 @@
     });
     $("#btn-reset").addEventListener("click", () => {
       state = seed(); save();
-      toast("Демо-данные сброшены"); route();
+      $("#settings-token").value = ""; $("#settings-msg").textContent = "";
+      updateBadge(); toast("Демо-данные сброшены"); route();
     });
   }
 
   /* ---------- Старт ---------- */
+  applyTheme();
   bind();
   // Сид-история подписчиков (для красивого графика сразу) + снимок за сегодня.
   if (!state.subsHistory || !Object.keys(state.subsHistory).length) seedSubsHistory();
@@ -600,19 +751,16 @@
   (async () => {
     apiAvailable = state.apiBase ? true : await detectApi();
     updateApiBanner();
-    // Авто-подключение бота при открытии: токен берётся с локального прокси из
-    // server/bot_token.json (не коммитится в git). Только если API доступен.
+    // Авто-подключение бота при открытии: токен берётся через /api/token
+    // (или server/bot_token.json на старом прокси). Только если API доступен.
     if (!state.token && apiAvailable) {
-      fetch("server/bot_token.json")
-        .then(r => r.ok ? r.json() : null)
-        .then(cfg => {
-          if (cfg && cfg.token) {
-            $("#settings-token").value = cfg.token;
-            $("#btn-connect").click();
-            enterApp();
-          }
-        })
-        .catch(() => {});
+      autoToken().then(token => {
+        if (token) {
+          $("#settings-token").value = token;
+          $("#btn-connect").click();
+          enterApp();
+        }
+      });
     }
     if (state.mode === "live") enterApp();
   })();

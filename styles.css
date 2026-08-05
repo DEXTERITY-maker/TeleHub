@@ -43,7 +43,7 @@ body {
 /* ---------- Вход ---------- */
 .login-screen {
   min-height: 100vh; display: grid; place-items: center; padding: 20px;
-  background: radial-gradient(1200px 600px at 50% -10%, #1b2740, var(--bg));
+  background: radial-gradient(1200px 600px at 50% -10%, var(--primary-d), var(--bg));
 }
 .login-card {
   width: 100%; max-width: 380px; background: var(--bg-2); border: 1px solid var(--line);
@@ -70,6 +70,7 @@ body {
 .nav-item:hover { background: var(--bg-3); color: var(--text); }
 .nav-item.active { background: var(--primary); color: #04121f; }
 .sidebar-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sidebar-actions { display: flex; gap: 6px; }
 
 .badge { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
 .badge-demo { background: rgba(46,166,255,.15); color: var(--primary); }

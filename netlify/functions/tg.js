@@ -1,11 +1,17 @@
 // Netlify Function: TeleHub Telegram proxy.
 // Обходит браузерный CORS, пересылая вызовы Bot API server-side.
 // Роутинг задаётся в netlify.toml: /api/* -> /.netlify/functions/tg/:splat
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
 export async function handler(event) {
-  const headers = {
-    "Access-Control-Allow-Origin": "*",
-    "Content-Type": "application/json",
-  };
+  const headers = { ...CORS, "Content-Type": "application/json" };
+
+  // Preflight: без Access-Control-Allow-Headers браузер заблокирует
+  // запросы с Content-Type: application/json.
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 204, headers, body: "" };
   }
@@ -13,6 +19,12 @@ export async function handler(event) {
   // event.path = "/.netlify/functions/tg[/<method>]"
   const p = (event.path || "").replace(/^\/\.netlify\/functions\/tg/, "");
   const method = p.replace(/^\//, "") || "connect";
+
+  // GET /api/token на Netlify не поддерживается: токен хранится только
+  // локально в server/bot_token.json (см. server/proxy.py).
+  if (method === "token") {
+    return { statusCode: 404, headers, body: JSON.stringify({ ok: false, error: "no local token on this host" }) };
+  }
 
   let data = {};
   try { data = event.body ? JSON.parse(event.body) : {}; } catch { data = {}; }
